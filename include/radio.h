@@ -12,6 +12,9 @@
 #define RADIO_EVENTS_ADDRESS (*(volatile unsigned long *)(RADIO_BASE + 0x104))
 #define RADIO_EVENTS_END (*(volatile unsigned long *)(RADIO_BASE + 0x10C))
 #define RADIO_EVENTS_DISABLE (*(volatile unsigned long *)(RADIO_BASE + 0x110))
+#define RADIO_EVENTS_DEVMATCH (*(volatile unsigned long *)(RADIO_BASE + 0x114))
+#define RADIO_EVENTS_DEVMISS (*(volatile unsigned long *)(RADIO_BASE + 0x118))
+#define RADIO_EVENTS_TXREADY (*(volatile unsigned long *)(RADIO_BASE + 0x154))
 #define RADIO_EVENTS_RXREADY (*(volatile unsigned long *)(RADIO_BASE + 0x158))
 #define RADIO_SHORTS (*(volatile unsigned long *)(RADIO_BASE + 0x200))
 #define RADIO_INTENSET (*(volatile unsigned long *)(RADIO_BASE + 0x304))
@@ -38,8 +41,14 @@
 #define RADIO_CRCCNF (*(volatile unsigned long *)(RADIO_BASE + 0x534))
 #define RADIO_CRCPOLY (*(volatile unsigned long *)(RADIO_BASE + 0x538))
 #define RADIO_CRCINIT (*(volatile unsigned long *)(RADIO_BASE + 0x53C))
+#define RADIO_TIFS (*(volatile unsigned long *)(RADIO_BASE + 0x544))
 #define RADIO_STATE (*(volatile unsigned long *)(RADIO_BASE + 0x550))
 #define RADIO_DATAWHITEIV (*(volatile unsigned long *)(RADIO_BASE + 0x554))
+#define RADIO_BCC (*(volatile unsigned long *)(RADIO_BASE + 0x560))
+#define RADIO_DAB_N(n) (*(volatile unsigned long *)(RADIO_BASE + 0x600+4*(n)))
+#define RADIO_DAP_N(n) (*(volatile unsigned long *)(RADIO_BASE + 0x620+4*(n)))
+#define RADIO_DACNF (*(volatile unsigned long *)(RADIO_BASE + 0x640))
+#define RADIO_MODECNF0 (*(volatile unsigned long *)(RADIO_BASE + 0x650))
 
 #define RADIO_READY_START 0
 #define RADIO_END_DISABLE 1
@@ -159,6 +168,7 @@ typedef struct {
     unsigned crcinit;
     unsigned crcpoly;
     unsigned txpower;
+    unsigned tifs;
     unsigned long timer_base; // Base addr of the timer instance used to measure packet timestamps (0 if no measurement)
     int timer_cc; // CC of the timer instance used to measure packet timestamps
 } radio_config_t;
@@ -175,14 +185,16 @@ typedef void (*radio_irq_cb_t)(void);
 
 void radio_configure(const radio_config_t *cfg);
 void radio_enable_rx();
+void radio_arm_rx();
 void radio_enable_tx();
+void radio_arm_tx();
 void radio_disable();
 void radio_enable_short(int short_num);
 void radio_disable_short(int short_num);
 void radio_enable_irq(int int_n);
 void radio_register_irq_handler(radio_irq_cb_t handler);
 void radio_set_rx_slot(radio_packet_t *slot);
-void radio_set_tx_buf(void *buf);
+void radio_set_pckt_buf(void *buf);
 int radio_packet_ready();
 void radio_slot_available();
 unsigned radio_get_dropped_count();

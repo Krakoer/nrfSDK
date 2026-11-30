@@ -8,26 +8,26 @@
 static char serial_buf[SERIAL_BUF_SIZE] = {0};
 
 void serial_print_hex8(uint8_t val) {
-    char buf[2];
+    uint8_t buf[2];
     hex8(buf, val);
     serial_write(buf, sizeof buf);
 }
 
 void serial_print_hex32(uint32_t val) {
-    char buf[10];
+    uint8_t buf[10];
     hex32(buf, val);
     serial_write(buf, 10);
 }
 
 void serial_print_dec(unsigned long v) {
-    char buf[10];
+    uint8_t buf[10];
     unsigned len;
     char *p = utoa_back(v, buf + sizeof buf, &len);
     serial_write(p, len);
 }
 
 void serial_hex_dump(const uint8_t *buf, unsigned len){
-    char formatted[SERIAL_BUF_SIZE] = {0};
+    uint8_t formatted[SERIAL_BUF_SIZE] = {0};
     unsigned int written = 0;
     unsigned int taken = 0;
     unsigned int total = 0;
@@ -52,7 +52,7 @@ void serial_init(gpio_pin_t tx, gpio_pin_t rx, unsigned long baud){
     UART_ENABLE = 8UL;
 }
 
-void serial_write(const char *buf, unsigned len){
+void serial_write(const uint8_t *buf, unsigned len){
     UART_TDX_PTR = (unsigned long)buf;
     // Tells the compiler that caller to this function
     // might have allocated memory used here, so don't
@@ -75,7 +75,7 @@ void serial_print(const char *str){
     for (unsigned i = 0; i < len; i++)
         serial_buf[i] = str[i];
 
-    serial_write(serial_buf, len);
+    serial_write((const uint8_t *)serial_buf, len);
 }
 
 void serial_println(const char *str){

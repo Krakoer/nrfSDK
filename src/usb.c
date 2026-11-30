@@ -12,7 +12,7 @@
 #define STR_MANUFACTURER   0x00
 #define STR_PRODUCT        0x00
 
-static const char devDescriptor[] = {
+static const uint8_t devDescriptor[] = {
 	0x12,      // bLength
 	0x01,      // bDescriptorType
 	0x00,0x02, // Complies with USB Spec. Release (0200h = release 2.0)
@@ -29,7 +29,7 @@ static const char devDescriptor[] = {
 	0x01       // bNumConfigs
 };
 
-static const char cfgDescriptor[] = {
+static const uint8_t cfgDescriptor[] = {
 	/* ============== CONFIGURATION 1 =========== */
 	/* Configuration 1 descriptor */
 	0x09,   // CbLength
@@ -119,24 +119,24 @@ static const char cfgDescriptor[] = {
 	0x00    // bInterval
 };
 
-static const char lineCoding[] = {
-    // Baudrate, little endian, 115200 baud (0x1c200)
-    0x00,
-    0xc2,
-    0x01,
-    0x00,
-    // Stop bit (1)
-    0x00,
-    // Parity type (None)
-    0x00,
-    // Data bits (8)
-    0x08,
-};
+// static const char lineCoding[] = {
+//     // Baudrate, little endian, 115200 baud (0x1c200)
+//     0x00,
+//     0xc2,
+//     0x01,
+//     0x00,
+//     // Stop bit (1)
+//     0x00,
+//     // Parity type (None)
+//     0x00,
+//     // Data bits (8)
+//     0x08,
+// };
 
 // Control-related
 usb_control_machine_t control_machine;
-static char usb_control_buffer[64] = { 0 };
-static char serial_confbuf[7] = {0};
+static uint8_t usb_control_buffer[64] = { 0 };
+static uint8_t serial_confbuf[7] = {0};
 
 // Bulk IN
 static ring_buff_t usb_ring;
@@ -152,26 +152,26 @@ static int dma_busy = 0;
 static volatile int dtr_latch = 0;
 
 void usb_print_hex8(uint8_t val) {
-    char buf[2];
+    uint8_t buf[2];
     hex8(buf, val);
     usb_write(buf, sizeof buf);
 }
 
 void usb_print_hex32(uint32_t val) {
-    char buf[10];
+    uint8_t buf[10];
     hex32(buf, val);
     usb_write(buf, 10);
 }
 
 void usb_print_dec(unsigned long v) {
-    char buf[10];
+    uint8_t buf[10];
     unsigned len;
-    char *p = utoa_back(v, buf + sizeof buf, &len);
+    uint8_t *p = utoa_back(v, buf + sizeof buf, &len);
     usb_write(p, len);
 }
 
 void usb_hex_dump(const uint8_t *buf, unsigned len){
-    char formatted[256] = {0};
+    uint8_t formatted[256] = {0};
     unsigned int written = 0;
     unsigned int taken = 0;
     unsigned int total = 0;
@@ -190,7 +190,7 @@ void usb_hex_dump(const uint8_t *buf, unsigned len){
 }
 
 void usb_print(const char *str){
-    usb_write(str, strlen(str));
+    usb_write((const uint8_t *)str, strlen(str));
 }
 
 void usb_println(const char *str){

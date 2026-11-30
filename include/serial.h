@@ -23,7 +23,7 @@
 #define BAUD1M 0x10000000 // 1Mega baud
 
 void serial_init(gpio_pin_t tx, gpio_pin_t rx, unsigned long baud);
-void serial_write(const char *buf, unsigned len);
+void serial_write(const uint8_t *buf, unsigned len);
 void serial_print(const char *str);
 void serial_println(const char *str);
 void serial_print_dec(unsigned long val);

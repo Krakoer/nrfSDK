@@ -98,6 +98,7 @@ void radio_configure(const radio_config_t *cfg){
     RADIO_CRCCNF = cfg->crccnf;
     RADIO_CRCPOLY = cfg->crcpoly;
     RADIO_CRCINIT = cfg->crcinit;
+    RADIO_TIFS = cfg->tifs;
     timer_base = cfg->timer_base;
     timer_cc = cfg->timer_cc;
 }
@@ -119,6 +120,10 @@ void radio_enable_rx(){
     RADIO_EVENTS_READY = 0;
 }
 
+void radio_arm_rx(){
+    RADIO_TASKS_RXEN = 1;
+}
+
 void radio_enable_tx(){
     RADIO_EVENTS_READY = 0;
     RADIO_TASKS_TXEN = 1;
@@ -126,7 +131,11 @@ void radio_enable_tx(){
     RADIO_EVENTS_READY = 0;
 }
 
-void radio_set_tx_buf(void *buf){
+void radio_arm_tx(){
+    RADIO_TASKS_TXEN = 1;
+}
+
+void radio_set_pckt_buf(void *buf){
     RADIO_PACKET_PTR = (long unsigned int)buf;
 }
 
