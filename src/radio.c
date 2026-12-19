@@ -182,3 +182,7 @@ unsigned radio_get_dropped_count(){
 unsigned radio_get_received_count(){
     return received;
 }
+
+void radio_set_bcc(unsigned bcc){
+    RADIO_BCC = bcc;
+}

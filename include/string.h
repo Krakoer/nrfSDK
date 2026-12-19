@@ -5,6 +5,7 @@
 void *memcpy (void *dest, const void *src, size_t len);
 void *memset(void *, int, size_t);
 int strncmp(const char *s1, const char *s2, register size_t n);
+int memcmp (const void *str1, const void *str2, size_t count);
 void hex8(char* out, uint8_t b);
 void hex32(char* out, uint32_t b);
 int strlen(const char *str);

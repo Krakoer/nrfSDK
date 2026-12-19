@@ -14,6 +14,7 @@
 #define RADIO_EVENTS_DISABLE (*(volatile unsigned long *)(RADIO_BASE + 0x110))
 #define RADIO_EVENTS_DEVMATCH (*(volatile unsigned long *)(RADIO_BASE + 0x114))
 #define RADIO_EVENTS_DEVMISS (*(volatile unsigned long *)(RADIO_BASE + 0x118))
+#define RADIO_EVENTS_BCMATCH (*(volatile unsigned long *)(RADIO_BASE + 0x128))
 #define RADIO_EVENTS_TXREADY (*(volatile unsigned long *)(RADIO_BASE + 0x154))
 #define RADIO_EVENTS_RXREADY (*(volatile unsigned long *)(RADIO_BASE + 0x158))
 #define RADIO_SHORTS (*(volatile unsigned long *)(RADIO_BASE + 0x200))
@@ -201,3 +202,4 @@ unsigned radio_get_dropped_count();
 unsigned radio_get_received_count();
 void radio_set_frequency(unsigned freq);
 void radio_set_datawhiteiv(unsigned iv);
+void radio_set_bcc(unsigned bcc);
