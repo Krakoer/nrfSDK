@@ -1,0 +1,14 @@
+# Build artifacts
+*.elf
+*.hex
+*.o
+*.d
+*_dfu.zip
+
+# Host tooling
+__pycache__/
+*.pyc
+.venv/
+
+# Raw capture logs. Keep the ones that matter in measurements/.
+tui/nrflog-*.log
