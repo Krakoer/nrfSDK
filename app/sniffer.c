@@ -73,7 +73,7 @@ void sniffer_run(void){
             .plen  = PLEN_8BITS,
         },
         .pcnf1 = (radio_pcnf1_t){
-            .maxlen = 64,
+            .maxlen = sizeof(snif.buf[0]) - 2,
             .statlen = 0,
             .balen = 3,
             .endian = 0, // Little
