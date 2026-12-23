@@ -17,7 +17,7 @@ Mirrors the wire format in mysdk/app/app.h:
     type 1 - STATS    len = 16
         0  4  hw        packets counted in hardware (PPI -> TIMER)
         4  4  slow      dropped because the ring was full
-        8  4  invalid   dropped because the length byte was implausible
+        8  4  clamped   emitted with a length the firmware had to truncate
        12  4  built     records actually written
 
 Two properties of the format are load-bearing here:
@@ -56,7 +56,7 @@ MAX_PLAUSIBLE_PAYLOAD = 64
 SYNC_LINKS = 2
 
 PACKET_HEADER = struct.Struct("<BIBB")   # channel, timestamp, rssi, crc_ok
-STATS_BODY = struct.Struct("<IIII")      # hw, slow, invalid, built
+STATS_BODY = struct.Struct("<IIII")      # hw, slow, clamped, built
 
 
 @dataclass(frozen=True)
@@ -76,12 +76,15 @@ class PacketRecord:
 class StatsRecord:
     hw: int
     slow: int
-    invalid: int
+    clamped: int
     built: int
 
     @property
     def accounted(self) -> int:
-        return self.built + self.slow + self.invalid
+        # clamped is NOT a term here. It tags a subset of built -- those
+        # records were emitted, not discarded -- so adding it would
+        # double-count every truncated packet.
+        return self.built + self.slow
 
     @property
     def unaccounted(self) -> int:
@@ -94,16 +97,17 @@ class StatsRecord:
         return self.hw - self.accounted
 
     @property
-    def filtered_fraction(self) -> float:
-        """Share of packets the firmware deliberately rejected.
+    def clamped_fraction(self) -> float:
+        """Share of receptions whose length byte was implausible.
 
-        These are not lost: the length byte was implausible, which on a BLE
-        advertising channel almost always means a packet received too weakly
-        to survive its own CRC. Expect this to track the bad-CRC rate.
+        These are not lost -- they are forwarded with the payload truncated
+        and crc_ok clear. On a BLE advertising channel an implausible LENGTH
+        almost always means a packet received too weakly to survive its own
+        CRC, so expect this to track the bad-CRC rate.
         """
         if self.hw <= 0:
             return 0.0
-        return self.invalid / self.hw
+        return self.clamped / self.hw
 
     @property
     def dropped(self) -> int:
@@ -318,9 +322,9 @@ class RecordParser:
                 pdu=payload[PACKET_HEADER.size :],
             )
         if msg_type == MSG_TYPE_STATS and len(payload) >= STATS_BODY.size:
-            hw, slow, invalid, built = STATS_BODY.unpack_from(payload)
+            hw, slow, clamped, built = STATS_BODY.unpack_from(payload)
             self.stats.stats += 1
-            return StatsRecord(hw=hw, slow=slow, invalid=invalid, built=built)
+            return StatsRecord(hw=hw, slow=slow, clamped=clamped, built=built)
 
         # Unknown type: skipped by length, counted, never a desync. This is
         # what makes today's reader survive tomorrow's firmware.

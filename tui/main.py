@@ -151,7 +151,7 @@ class StatusBar(Static):
             text.append(f"   hw {stats.hw}", style="cyan")
             text.append(f"  rec {stats.built}", style="cyan")
             text.append(
-                f"  filtered {stats.invalid} ({stats.filtered_fraction * 100:.0f}%)",
+                f"  clamped {stats.clamped} ({stats.clamped_fraction * 100:.0f}%)",
                 style="dim",
             )
             drop_style = "bold red" if stats.dropped else "dim"
