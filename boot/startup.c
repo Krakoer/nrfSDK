@@ -7,14 +7,22 @@ void Reset_Handler(void);
 void Default_Handler(void);
 void RADIO_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void USBD_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
+void HardFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
+void MemManage_Handler(void) __attribute__((weak, alias("Default_Handler")));
+void BusFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
+void UsageFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
 int main(void);
 
 __attribute__((section(".isr_vector")))
 void (* const vector_table[])(void) = {
     (void (*)(void))&_estack,
     Reset_Handler,
-    Default_Handler, Default_Handler, Default_Handler, Default_Handler,
-    Default_Handler, 0, 0, 0, 0,
+    Default_Handler, // NMI handler
+    HardFault_Handler, // Hardfault handler
+    MemManage_Handler, // MemManage
+    BusFault_Handler, // Bus Fault
+    UsageFault_Handler, // Usage Fault
+    0, 0, 0, 0,
     Default_Handler, Default_Handler, 0,
     Default_Handler, Default_Handler, 
     // Start of IRQs
