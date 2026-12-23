@@ -1,4 +1,6 @@
 #include "app.h"
+#include "ble.h"
+#include "config.h"
 #include "delay.h"
 #include "hal.h"
 #include "nvic.h"
@@ -16,8 +18,9 @@ static struct {
     uint8_t buf[2][64];
     ring_buff_t ring;
     volatile uint32_t slow_drops;
-    volatile uint32_t invalid_drops;
+    volatile uint32_t clamped;
     volatile uint32_t built;
+    volatile uint8_t channel;
 } snif;
 
 static int cur_buf = 0;
@@ -29,18 +32,16 @@ void RADIO_IRQHandler(void){
     }
     if(RADIO_EVENTS_END){
         nrf_event_clear(&RADIO_EVENTS_END);
-        // timer_capture(snif.cnt_timer, 0);
-        // int n = timer_read_cc(snif.cnt_timer, 0);
+
         uint8_t *buf = snif.buf[cur_buf];
         cur_buf = cur_buf ? 0 : 1;
 
         uint32_t ts = timer_read_cc(snif.ts_timer, 0);
-        if(buf[1] > 39) {
-            // Invalid length, return
-            snif.invalid_drops++;
-            return;
+        int len = buf[1] + 2;
+        if(buf[1] > 38){
+            len = 40;
+            snif.clamped++;
         }
-        uint8_t len = buf[1] + 2;
         if(ring_free(&snif.ring) >= sizeof(common_header_t) + sizeof(record_header_t) + len){
             snif.built++;
             common_header_t cm_header = {
@@ -49,7 +50,7 @@ void RADIO_IRQHandler(void){
                 .type = MSG_TYPE_RECORD,
             };
             record_header_t header = {
-                .channel = 37,
+                .channel = snif.channel,
                 .crcok = RADIO_CRCSTATUS,
                 .rssi = RADIO_RSSISAMPLE,
                 .timestamp = ts,
@@ -91,7 +92,7 @@ void sniffer_run(void){
         .crcpoly = 1<<10|1<<9|1<<6|1<<4|1<<3|1<<1|1,
         .tifs = 150,
     };
-
+    snif.channel = 37;
     radio_configure(&radio_conf);
     
     radio_set_pckt_buf(snif.buf[0]);
@@ -103,6 +104,12 @@ void sniffer_run(void){
     timer_set_bitmode(stats_timer, TIMER_BITMODE_32BIT);
     timer_set_cc_value(stats_timer, 0, 1000000); // 1s
     timer_set_cmp_clear_short(stats_timer, 0);
+
+    unsigned hop_timer = timer_alloc();
+    timer_set_prescaler(hop_timer, 4);
+    timer_set_bitmode(hop_timer, TIMER_BITMODE_32BIT);
+    timer_set_cc_value(hop_timer, 0, CHANNEL_HOP_INT*1000);
+    timer_set_cmp_clear_short(hop_timer, 0);
 
     unsigned counter_timer = timer_alloc();
     snif.cnt_timer = counter_timer;
@@ -142,6 +149,7 @@ void sniffer_run(void){
     timer_start(timestamp_timer);
     timer_start(stats_timer);
     timer_start(counter_timer);
+    timer_start(hop_timer);
     RADIO_TASKS_START = 1;
 
     uint32_t n, k = 0;
@@ -153,6 +161,31 @@ void sniffer_run(void){
         if(n){
             k = usb_write(ring_buf, n);
             ring_consume(&snif.ring, k);
+        }
+        // Switch channel
+        if(timer_check_event_cmp(hop_timer, 0)){
+            timer_clear_event_cmp(hop_timer, 0);
+            NVIC_ICER0 = 1<<1; // mask RADIO int
+            snif.channel++;
+            if(snif.channel == 40){
+                snif.channel = 37;
+            }
+            RADIO_TASKS_DISABLE = 1;
+            while(RADIO_EVENTS_DISABLE == 0) { }
+            nrf_event_clear(&RADIO_EVENTS_DISABLE);
+            nrf_event_clear(&RADIO_EVENTS_END);
+            nrf_event_clear(&RADIO_EVENTS_ADDRESS);
+            nrf_event_clear(&RADIO_EVENTS_RXREADY);
+            NVIC_ICPR0 = 1<<1; // Clear pending interrupts
+            radio_set_frequency(ble_channel_to_freq(snif.channel));
+            radio_set_datawhiteiv(snif.channel);
+            cur_buf = 0;
+            radio_set_pckt_buf(snif.buf[0]);
+            NVIC_ISER0 = 1<<1;
+            radio_arm_rx();
+            while(RADIO_EVENTS_RXREADY == 0) {}
+            nrf_event_clear(&RADIO_EVENTS_RXREADY);
+            RADIO_TASKS_START = 1;
         }
         if(timer_check_event_cmp(stats_timer, 0)){
             timer_clear_event_cmp(stats_timer, 0);
@@ -169,7 +202,7 @@ void sniffer_run(void){
             stats_msg_t msg = {
                 .built = snif.built,
                 .hw = hw,
-                .invalid = snif.invalid_drops,
+                .clamped = snif.clamped,
                 .slow = snif.slow_drops,
             };
 

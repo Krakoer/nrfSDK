@@ -23,7 +23,7 @@ typedef struct __attribute__((packed)) {
 typedef struct __attribute__((packed)) {
     uint32_t hw;
     uint32_t slow;
-    uint32_t invalid;
+    uint32_t clamped;
     uint32_t built;
 } stats_msg_t;
 
