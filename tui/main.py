@@ -67,6 +67,58 @@ class Device:
         return " / ".join(bits) if bits else ""
 
 
+@dataclass
+class ChannelStat:
+    """Per-channel totals, for comparing the three advertising channels.
+
+    Counted before any display filter, so toggling `b` cannot change the
+    measurement -- a readout that moves when you change the view is not a
+    measurement.
+    """
+
+    packets: int = 0
+    bad_crc: int = 0
+    rssi_sum: int = 0
+
+    @property
+    def bad_fraction(self) -> float:
+        return self.bad_crc / self.packets if self.packets else 0.0
+
+    @property
+    def mean_rssi(self) -> float:
+        return self.rssi_sum / self.packets if self.packets else 0.0
+
+
+class ChannelBar(Static):
+    """One line comparing channels 37 / 38 / 39.
+
+    The three sit in the gaps between WiFi 1/6/11, but 2402 clips the bottom
+    of WiFi channel 1 and 2480 clips channel 13 where it is in use. Which is
+    cleanest is a property of the room, not of the spec, so it has to be
+    measured rather than assumed.
+    """
+
+    def render_channels(self, chans: dict[int, ChannelStat], current: int | None) -> None:
+        text = Text()
+        if not chans:
+            text.append("no packets yet", style="dim")
+            self.update(text)
+            return
+        for ch in sorted(chans):
+            st = chans[ch]
+            head = f"ch{ch}"
+            text.append(
+                head, style="bold reverse" if ch == current else "bold cyan"
+            )
+            text.append(f" {st.packets} pkt ", style="dim")
+            bad = st.bad_fraction
+            bad_style = "green" if bad < 0.05 else "yellow" if bad < 0.15 else "red"
+            text.append(f"{bad * 100:.1f}% bad ", style=bad_style)
+            text.append(f"{st.mean_rssi:.0f} dBm", style=rssi_style(int(st.mean_rssi)))
+            text.append("    ")
+        self.update(text)
+
+
 class StatusBar(Static):
     """Connection state, firmware counters, and what the parser made of them."""
 
@@ -121,6 +173,7 @@ class NrfLogApp(App):
     Screen { layout: vertical; }
     DataTable { height: 40%; border-bottom: solid $accent; }
     RichLog { height: 1fr; border: none; padding: 0 1; }
+    ChannelBar { height: 1; background: $boost; padding: 0 1; }
     StatusBar { height: 1; background: $panel; padding: 0 1; }
     """
 
@@ -159,6 +212,8 @@ class NrfLogApp(App):
         self.show_hex = False
 
         self.devices: dict[str, Device] = {}
+        self.channels: dict[int, ChannelStat] = {}
+        self._current_channel: int | None = None
         self._rows: dict[str, object] = {}
         self._history: list[str] = []
         self._recent: deque[float] = deque()
@@ -174,6 +229,7 @@ class NrfLogApp(App):
         yield Header(show_clock=True)
         yield DataTable(cursor_type="row", zebra_stripes=True)
         yield RichLog(highlight=False, markup=False, wrap=False, auto_scroll=True)
+        yield ChannelBar()
         yield StatusBar()
         yield Footer()
 
@@ -223,6 +279,7 @@ class NrfLogApp(App):
         return len(self._recent) / RATE_WINDOW
 
     def _refresh_status(self) -> None:
+        self.query_one(ChannelBar).render_channels(self.channels, self._current_channel)
         self.query_one(StatusBar).render_state(
             connected=self._connected,
             detail=self._detail,
@@ -285,6 +342,18 @@ class NrfLogApp(App):
 
     def _on_packet(self, rec: PacketRecord) -> None:
         self._recent.append(time.monotonic())
+        # Channel totals are counted first, before any decode or display
+        # filter can drop the packet. The comparison between 37/38/39 has to
+        # be over everything that arrived, not over what we chose to show.
+        st = self.channels.get(rec.channel)
+        if st is None:
+            st = self.channels[rec.channel] = ChannelStat()
+        st.packets += 1
+        st.rssi_sum += rec.rssi
+        if not rec.crc_ok:
+            st.bad_crc += 1
+        self._current_channel = rec.channel
+
         pdu = ble.parse_pdu(rec.pdu)
         if pdu is None:
             return
@@ -376,6 +445,8 @@ class NrfLogApp(App):
         table.clear()
         self._history.clear()
         self.devices.clear()
+        self.channels.clear()
+        self._current_channel = None
         self._rows.clear()
         self._recent.clear()
         self._last_stats = None
@@ -423,6 +494,12 @@ class NrfLogApp(App):
         try:
             with open(name, "w", encoding="utf-8") as handle:
                 handle.write(f"# {len(self.devices)} devices\n")
+                for ch in sorted(self.channels):
+                    st = self.channels[ch]
+                    handle.write(
+                        f"# ch{ch} {st.packets:6d} pkts  {st.bad_fraction * 100:5.1f}% bad"
+                        f"  {st.mean_rssi:6.1f} dBm mean\n"
+                    )
                 for dev in sorted(self.devices.values(), key=lambda d: -d.count):
                     handle.write(
                         f"# {dev.address} {dev.kind:11s} {dev.count:6d} pkts "
