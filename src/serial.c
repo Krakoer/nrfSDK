@@ -9,21 +9,21 @@ static char serial_buf[SERIAL_BUF_SIZE] = {0};
 
 void serial_print_hex8(uint8_t val) {
     uint8_t buf[2];
-    hex8(buf, val);
+    hex8((char *)buf, val);
     serial_write(buf, sizeof buf);
 }
 
 void serial_print_hex32(uint32_t val) {
     uint8_t buf[10];
-    hex32(buf, val);
+    hex32((char *)buf, val);
     serial_write(buf, 10);
 }
 
 void serial_print_dec(unsigned long v) {
     uint8_t buf[10];
     unsigned len;
-    char *p = utoa_back(v, buf + sizeof buf, &len);
-    serial_write(p, len);
+    char *p = utoa_back(v, (char *)buf + sizeof buf, &len);
+    serial_write((uint8_t *)p, len);
 }
 
 void serial_hex_dump(const uint8_t *buf, unsigned len){
