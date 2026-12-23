@@ -3,6 +3,7 @@
 #include "clock.h"
 #include "usb.h"
 #include "delay.h"
+#include "config.h"
 
 int main(void) {
     enable_hfxo();
@@ -14,5 +15,9 @@ int main(void) {
     unsigned long timer_delay = timer_alloc();
     init_delay(timer_delay);
 
-    advertiser_run();
+    if(MODE == 0){
+        advertiser_run();
+    } else{
+        sniffer_run();
+    }
 }
