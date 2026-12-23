@@ -8,18 +8,21 @@
 #define RADIO_TASKS_START (*(volatile unsigned long *)(RADIO_BASE + 0x008))
 #define RADIO_TASKS_STOP (*(volatile unsigned long *)(RADIO_BASE + 0x00C))
 #define RADIO_TASKS_DISABLE (*(volatile unsigned long *)(RADIO_BASE + 0x010))
+#define RADIO_TASKS_RSSISTART (*(volatile unsigned long *)(RADIO_BASE + 0x014))
 #define RADIO_EVENTS_READY (*(volatile unsigned long *)(RADIO_BASE + 0x100))
 #define RADIO_EVENTS_ADDRESS (*(volatile unsigned long *)(RADIO_BASE + 0x104))
 #define RADIO_EVENTS_END (*(volatile unsigned long *)(RADIO_BASE + 0x10C))
 #define RADIO_EVENTS_DISABLE (*(volatile unsigned long *)(RADIO_BASE + 0x110))
 #define RADIO_EVENTS_DEVMATCH (*(volatile unsigned long *)(RADIO_BASE + 0x114))
 #define RADIO_EVENTS_DEVMISS (*(volatile unsigned long *)(RADIO_BASE + 0x118))
+#define RADIO_EVENTS_RSSIEND (*(volatile unsigned long *)(RADIO_BASE + 0x11C))
 #define RADIO_EVENTS_BCMATCH (*(volatile unsigned long *)(RADIO_BASE + 0x128))
 #define RADIO_EVENTS_TXREADY (*(volatile unsigned long *)(RADIO_BASE + 0x154))
 #define RADIO_EVENTS_RXREADY (*(volatile unsigned long *)(RADIO_BASE + 0x158))
 #define RADIO_SHORTS (*(volatile unsigned long *)(RADIO_BASE + 0x200))
 #define RADIO_INTENSET (*(volatile unsigned long *)(RADIO_BASE + 0x304))
 #define RADIO_CRCSTATUS (*(volatile unsigned long *)(RADIO_BASE + 0x400))
+#define RADIO_RXMATCH (*(volatile unsigned long *)(RADIO_BASE + 0x408))
 #define RADIO_PACKET_PTR (*(volatile unsigned long *)(RADIO_BASE + 0x504))
 #define RADIO_FREQUENCY (*(volatile unsigned long *)(RADIO_BASE + 0x508))
 #define RADIO_TXPOWER (*(volatile unsigned long *)(RADIO_BASE + 0x50C))
@@ -43,6 +46,7 @@
 #define RADIO_CRCPOLY (*(volatile unsigned long *)(RADIO_BASE + 0x538))
 #define RADIO_CRCINIT (*(volatile unsigned long *)(RADIO_BASE + 0x53C))
 #define RADIO_TIFS (*(volatile unsigned long *)(RADIO_BASE + 0x544))
+#define RADIO_RSSISAMPLE (*(volatile unsigned long *)(RADIO_BASE + 0x548))
 #define RADIO_STATE (*(volatile unsigned long *)(RADIO_BASE + 0x550))
 #define RADIO_DATAWHITEIV (*(volatile unsigned long *)(RADIO_BASE + 0x554))
 #define RADIO_BCC (*(volatile unsigned long *)(RADIO_BASE + 0x560))
@@ -170,8 +174,6 @@ typedef struct {
     unsigned crcpoly;
     unsigned txpower;
     unsigned tifs;
-    unsigned long timer_base; // Base addr of the timer instance used to measure packet timestamps (0 if no measurement)
-    int timer_cc; // CC of the timer instance used to measure packet timestamps
 } radio_config_t;
 
 typedef struct {
@@ -185,7 +187,6 @@ typedef struct {
 typedef void (*radio_irq_cb_t)(void);
 
 void radio_configure(const radio_config_t *cfg);
-void radio_enable_rx();
 void radio_arm_rx();
 void radio_enable_tx();
 void radio_arm_tx();
@@ -193,13 +194,7 @@ void radio_disable();
 void radio_enable_short(int short_num);
 void radio_disable_short(int short_num);
 void radio_enable_irq(int int_n);
-void radio_register_irq_handler(radio_irq_cb_t handler);
-void radio_set_rx_slot(radio_packet_t *slot);
 void radio_set_pckt_buf(void *buf);
-int radio_packet_ready();
-void radio_slot_available();
-unsigned radio_get_dropped_count();
-unsigned radio_get_received_count();
 void radio_set_frequency(unsigned freq);
 void radio_set_datawhiteiv(unsigned iv);
 void radio_set_bcc(unsigned bcc);
