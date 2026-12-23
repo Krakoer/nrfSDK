@@ -221,12 +221,14 @@ static void usb_read_control_data(){
     USBD_TASKS_EP0RCVOUT = 1;
 }
 
-void usb_write(const uint8_t *buf, int length){
+uint32_t usb_write(const uint8_t *buf, int length){
+    uint32_t ret = 0;
     if(dtr_latch){
-        ring_write(&usb_ring, buf, length);
+        ret = ring_write(&usb_ring, buf, length);
         // Trigger an USB interrupt
         NVIC_ISPR1 = (1UL<<7);
     }
+    return ret;
 }
 
 /// Peeks the usb ring buffer and starts trasnmitting in EPIN[1]

@@ -45,6 +45,9 @@ void timer_set_cmp_stop_short(unsigned long base, unsigned int cc_reg_num);
 static inline int timer_check_event_cmp(unsigned long base, unsigned int cc_reg_num){
     return TIMER_REG(base, TIMER_EVENTS_COMPARE_OFFSET(cc_reg_num));
 }
+static inline unsigned timer_read_cc(unsigned long base, unsigned int cc_reg_num){
+    return TIMER_REG(base, TIMER_CC_OFFSET(cc_reg_num));
+}
 void timer_clear_event_cmp(unsigned long base, unsigned int cc_reg_num);
 void timer_capture(unsigned long base, unsigned int cc_reg_num);
 unsigned long timer_alloc();

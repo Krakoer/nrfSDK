@@ -103,7 +103,7 @@ typedef struct{
 
 
 void usb_init();
-void usb_write(const uint8_t *buf, int len);
+uint32_t usb_write(const uint8_t *buf, int len);
 void usb_poll();
 void usb_print(const char *str);
 void usb_println(const char *str);
