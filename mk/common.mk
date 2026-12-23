@@ -8,6 +8,8 @@ CFLAGS  = -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 \
           -I$(SDK)/include
 LDFLAGS = -T $(SDK)/boot/nrf52840.ld -nostdlib -Wl,--gc-sections
 
+HDRS = $(wildcard $(SDK)/include/*.h) $(wildcard *.h)
+
 SRCS += $(SDK)/boot/startup.c $(wildcard $(SDK)/src/*.c)
 
 NRFFLAGS    = pkg generate --hw-version 52 --sd-req 0x00 \
@@ -16,7 +18,7 @@ UPLOADFLAGS = dfu usb-serial -pkg $(TARGET)_dfu.zip -p /dev/ttyACM0 -b 115200
 
 all: $(TARGET)_dfu.zip
 
-$(TARGET).elf: $(SRCS) $(SDK)/boot/nrf52840.ld
+$(TARGET).elf: $(SRCS) $(HDRS) $(SDK)/boot/nrf52840.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) $(SRCS) -o $(TARGET).elf
 
 $(TARGET).hex: $(TARGET).elf
