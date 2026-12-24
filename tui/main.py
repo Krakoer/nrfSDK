@@ -34,6 +34,9 @@ RECONNECT_DELAY = 0.5
 PARTIAL_FLUSH_AFTER = 0.3   # seconds of silence before showing an unterminated line
 PARTIAL_FLUSH_BYTES = 160   # ...or this many bytes with still no newline in sight
 MAX_DEVICES = 300           # evict least-recently-seen beyond this
+# PCNF1.MAXLEN in the firmware: sizeof(snif.buf[0]) - 2.
+RADIO_MAXLEN = 62
+
 RATE_WINDOW = 5.0           # seconds, for the packets/s readout
 
 
@@ -358,8 +361,13 @@ class NrfLogApp(App):
             st.bad_crc += 1
         self._current_channel = rec.channel
         if rec.end_ts:
+            # Predict from the on-air LENGTH byte, not from how many bytes
+            # survived: a clamped record was truncated by the firmware long
+            # after the radio had finished staying on the air for the real
+            # length. The radio does stop receiving at MAXLEN, so cap there.
+            raw_len = rec.pdu[1] if len(rec.pdu) > 1 else 0
             self._windows.append(
-                (max(len(rec.pdu) - 2, 0), rec.air_time,
+                (min(raw_len, RADIO_MAXLEN), rec.air_time,
                  rec.decision_window, rec.bcmatch_offset)
             )
 
@@ -514,8 +522,8 @@ class NrfLogApp(App):
 
         t = Text()
         t.append("decision window by payload length\n", style="bold")
-        t.append(f"{'payload':>8} {'n':>6} {'ADDR-END':>10} {'predict':>8} "
-                 f"{'BC-END':>8} {'predict':>8}\n", style="dim")
+        t.append(f"{'payload':>8} {'n':>6} {'ADDR-END':>9} {'predict':>8} "
+                 f"{'BC-END':>8} {'predict':>8} {'off':>5}\n", style="dim")
         air_bad = off_bad = off_n = 0
         for plen in sorted(buckets):
             rows = buckets[plen]
@@ -524,15 +532,27 @@ class NrfLogApp(App):
             offs = [o for _, _, o in rows if o is not None]
             air_pred = 40 + 8 * plen
             win_pred = 8 * plen - 24
-            mean_air = sum(airs) / len(airs)
+            # Median, not mean: these values are deterministic, so one torn
+            # capture of -900 us would move a mean far enough to hide what
+            # every other packet in the bucket agrees on.
+            def mid(xs: list[int]) -> float:
+                v = sorted(xs)
+                h = len(v) // 2
+                return v[h] if len(v) % 2 else (v[h - 1] + v[h]) / 2
+
+            bad_here = sum(1 for a in airs if a != air_pred)
+            bad_here += sum(1 for o in offs if o != BCMATCH_BITS)
             air_bad += sum(1 for a in airs if a != air_pred)
             off_bad += sum(1 for o in offs if o != BCMATCH_BITS)
             off_n += len(offs)
-            t.append(f"{plen:>8} {len(rows):>6} {mean_air:>10.1f} {air_pred:>8} ")
+            style = "" if not bad_here else "yellow"
+            t.append(f"{plen:>8} {len(rows):>6} {mid(airs):>9.0f} {air_pred:>8} ",
+                     style=style)
             if wins:
-                t.append(f"{sum(wins) / len(wins):>8.1f} {win_pred:>8}\n")
+                t.append(f"{mid(wins):>8.0f} {win_pred:>8} {bad_here:>5}\n",
+                         style=style)
             else:
-                t.append(f"{'-':>8} {'too short':>8}\n", style="dim")
+                t.append(f"{'-':>8} {'too short':>8} {bad_here:>5}\n", style="dim")
 
         n = len(self._windows)
         t.append("\n")
@@ -541,6 +561,33 @@ class NrfLogApp(App):
         style = "green" if not off_bad else "bold red"
         t.append(f"ADDRESS->BCMATCH == {BCMATCH_BITS}us on {off_n - off_bad}/{off_n} "
                  f"packets\n", style=style)
+
+        # A count cannot tell a one-microsecond rounding error from a torn
+        # capture, and those need completely different fixes. Show the errors.
+        def outliers(label: str, errs: list[int]) -> None:
+            if not errs:
+                return
+            hist: dict[int, int] = {}
+            for e in errs:
+                hist[e] = hist.get(e, 0) + 1
+            top = sorted(hist.items(), key=lambda kv: -kv[1])[:6]
+            t.append(f"  {label}: ", style="dim")
+            t.append(", ".join(f"{e:+d}us x{c}" for e, c in top), style="yellow")
+            if len(hist) > 6:
+                t.append(f"  (+{len(hist) - 6} more values)", style="dim")
+            t.append("\n")
+
+        outliers("ADDR-END error",
+                 [a - (40 + 8 * pl) for pl, a, _, _ in self._windows
+                  if a != 40 + 8 * pl])
+        outliers("ADDR-BCMATCH error",
+                 [o - BCMATCH_BITS for _, _, _, o in self._windows
+                  if o is not None and o != BCMATCH_BITS])
+        both = sum(1 for pl, a, _, o in self._windows
+                   if a != 40 + 8 * pl and o is not None and o != BCMATCH_BITS)
+        if both:
+            t.append(f"  {both} packets fail both checks "
+                     f"(suggests a torn capture, not arithmetic)\n", style="dim")
         if self._last_stats is not None:
             st = self._last_stats
             ok = st.bit_counter_agrees
