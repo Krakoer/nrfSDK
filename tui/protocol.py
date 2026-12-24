@@ -55,8 +55,10 @@ MAX_PLAUSIBLE_PAYLOAD = 64
 # negligible, and costs only a little buffering at attach time.
 SYNC_LINKS = 2
 
-# channel, addr_ts, rssi, flags, end_ts, bcmatch_ts
-PACKET_HEADER = struct.Struct("<BIBBII")
+# channel, addr_ts, rssi, flags, end_ts
+# BCMATCH is no longer timestamped: ADDRESS->BCMATCH was measured at a flat
+# 64 us across every payload length, so the field carried no information.
+PACKET_HEADER = struct.Struct("<BIBBI")
 STATS_BODY = struct.Struct("<IIIIII")    # hw, slow, clamped, built, bcmatch, too_short
 
 FLAG_CRC_OK = 1 << 0
@@ -358,8 +360,8 @@ class RecordParser:
             if len(payload) < PACKET_HEADER.size:
                 self.stats.unknown += 1
                 return UnknownRecord(msg_type, payload)
-            (channel, addr_ts, rssi, flags, end_ts,
-             bcmatch_ts) = PACKET_HEADER.unpack_from(payload)
+            (channel, addr_ts, rssi, flags,
+             end_ts) = PACKET_HEADER.unpack_from(payload)
             self.stats.packets += 1
             return PacketRecord(
                 channel=channel,
@@ -369,7 +371,6 @@ class RecordParser:
                 crc_ok=bool(flags & FLAG_CRC_OK),
                 pdu=payload[PACKET_HEADER.size :],
                 end_ts=end_ts,
-                bcmatch_ts=bcmatch_ts,
                 clamped=bool(flags & FLAG_CLAMPED),
                 bcmatch=bool(flags & FLAG_BCMATCH),
             )

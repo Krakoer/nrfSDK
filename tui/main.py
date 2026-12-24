@@ -552,15 +552,20 @@ class NrfLogApp(App):
                 t.append(f"{mid(wins):>8.0f} {win_pred:>8} {bad_here:>5}\n",
                          style=style)
             else:
-                t.append(f"{'-':>8} {'too short':>8} {bad_here:>5}\n", style="dim")
+                t.append(f"{'-':>8} {'-':>8} {bad_here:>5}\n", style="dim")
 
         n = len(self._windows)
         t.append("\n")
         style = "green" if not air_bad else "bold red"
         t.append(f"ADDRESS->END == 40+8L on {n - air_bad}/{n} packets\n", style=style)
-        style = "green" if not off_bad else "bold red"
-        t.append(f"ADDRESS->BCMATCH == {BCMATCH_BITS}us on {off_n - off_bad}/{off_n} "
-                 f"packets\n", style=style)
+        if off_n:
+            style = "green" if not off_bad else "bold red"
+            t.append(f"ADDRESS->BCMATCH == {BCMATCH_BITS}us on {off_n - off_bad}"
+                     f"/{off_n} packets\n", style=style)
+        else:
+            t.append("ADDRESS->BCMATCH not timestamped by this firmware "
+                     f"(measured flat at {BCMATCH_BITS}us in exercise A)\n",
+                     style="dim")
 
         # A count cannot tell a one-microsecond rounding error from a torn
         # capture, and those need completely different fixes. Show the errors.
