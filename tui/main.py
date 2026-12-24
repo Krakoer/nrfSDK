@@ -26,7 +26,8 @@ from textual.widgets import DataTable, Footer, Header, RichLog, Static
 from textual.worker import get_current_worker
 
 import ble
-from protocol import PacketRecord, RecordParser, StatsRecord, UnknownRecord
+from protocol import (BCMATCH_BITS, PacketRecord, RecordParser, StatsRecord,
+                      UnknownRecord)
 from serial_port import DEFAULT_PID, DEFAULT_VID, LineAssembler, SerialPort, find_devices
 
 RECONNECT_DELAY = 0.5
@@ -185,6 +186,7 @@ class NrfLogApp(App):
         Binding("p", "toggle_pause", "Pause"),
         Binding("b", "toggle_bad_crc", "BadCRC"),
         Binding("x", "toggle_hex", "Hex"),
+        Binding("w", "windows", "Windows"),
     ]
 
     COLUMNS = [
@@ -217,6 +219,8 @@ class NrfLogApp(App):
         self._rows: dict[str, object] = {}
         self._history: list[str] = []
         self._recent: deque[float] = deque()
+        # (payload_len, ADDRESS->END, BCMATCH->END, ADDRESS->BCMATCH)
+        self._windows: deque[tuple[int, int, int | None, int | None]] = deque(maxlen=20000)
         self._last_stats: StatsRecord | None = None
         self._connected = False
         self._detail = "searching…"
@@ -353,6 +357,11 @@ class NrfLogApp(App):
         if not rec.crc_ok:
             st.bad_crc += 1
         self._current_channel = rec.channel
+        if rec.end_ts:
+            self._windows.append(
+                (max(len(rec.pdu) - 2, 0), rec.air_time,
+                 rec.decision_window, rec.bcmatch_offset)
+            )
 
         pdu = ble.parse_pdu(rec.pdu)
         if pdu is None:
@@ -447,6 +456,7 @@ class NrfLogApp(App):
         self.devices.clear()
         self.channels.clear()
         self._current_channel = None
+        self._windows.clear()
         self._rows.clear()
         self._recent.clear()
         self._last_stats = None
@@ -484,6 +494,63 @@ class NrfLogApp(App):
             f"CRC-failed packets {'shown' if self.show_bad_crc else 'hidden'}",
             "bold yellow",
         )
+
+    def action_windows(self) -> None:
+        """Exercise A's deliverable: how long the firmware has to decide.
+
+        Two independent checks ride along. ADDRESS->BCMATCH is fixed by
+        construction at 64 us, so anything else means BCSTART is not where
+        it is believed to be. And ADDRESS->END should be 40 + 8L exactly,
+        which validates the timer and the length byte against each other.
+        """
+        log = self.query_one(RichLog)
+        if not self._windows:
+            self.append_notice("no timed packets yet")
+            return
+
+        buckets: dict[int, list[tuple[int, int | None, int | None]]] = {}
+        for plen, air, win, off in self._windows:
+            buckets.setdefault(plen, []).append((air, win, off))
+
+        t = Text()
+        t.append("decision window by payload length\n", style="bold")
+        t.append(f"{'payload':>8} {'n':>6} {'ADDR-END':>10} {'predict':>8} "
+                 f"{'BC-END':>8} {'predict':>8}\n", style="dim")
+        air_bad = off_bad = off_n = 0
+        for plen in sorted(buckets):
+            rows = buckets[plen]
+            airs = [a for a, _, _ in rows]
+            wins = [w for _, w, _ in rows if w is not None]
+            offs = [o for _, _, o in rows if o is not None]
+            air_pred = 40 + 8 * plen
+            win_pred = 8 * plen - 24
+            mean_air = sum(airs) / len(airs)
+            air_bad += sum(1 for a in airs if a != air_pred)
+            off_bad += sum(1 for o in offs if o != BCMATCH_BITS)
+            off_n += len(offs)
+            t.append(f"{plen:>8} {len(rows):>6} {mean_air:>10.1f} {air_pred:>8} ")
+            if wins:
+                t.append(f"{sum(wins) / len(wins):>8.1f} {win_pred:>8}\n")
+            else:
+                t.append(f"{'-':>8} {'too short':>8}\n", style="dim")
+
+        n = len(self._windows)
+        t.append("\n")
+        style = "green" if not air_bad else "bold red"
+        t.append(f"ADDRESS->END == 40+8L on {n - air_bad}/{n} packets\n", style=style)
+        style = "green" if not off_bad else "bold red"
+        t.append(f"ADDRESS->BCMATCH == {BCMATCH_BITS}us on {off_n - off_bad}/{off_n} "
+                 f"packets\n", style=style)
+        if self._last_stats is not None:
+            st = self._last_stats
+            ok = st.bit_counter_agrees
+            t.append(
+                f"bcmatch {st.bcmatch} + too_short {st.too_short} "
+                f"{'==' if ok else '!='} built+slow {st.isr_entries}\n",
+                style="green" if ok else "bold red",
+            )
+        log.write(t)
+        self._history.append(t.plain)
 
     def action_toggle_hex(self) -> None:
         self.show_hex = not self.show_hex

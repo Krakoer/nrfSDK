@@ -55,21 +55,54 @@ MAX_PLAUSIBLE_PAYLOAD = 64
 # negligible, and costs only a little buffering at attach time.
 SYNC_LINKS = 2
 
-PACKET_HEADER = struct.Struct("<BIBB")   # channel, timestamp, rssi, crc_ok
-STATS_BODY = struct.Struct("<IIII")      # hw, slow, clamped, built
+# channel, addr_ts, rssi, flags, end_ts, bcmatch_ts
+PACKET_HEADER = struct.Struct("<BIBBII")
+STATS_BODY = struct.Struct("<IIIIII")    # hw, slow, clamped, built, bcmatch, too_short
+
+FLAG_CRC_OK = 1 << 0
+FLAG_CLAMPED = 1 << 1
+FLAG_BCMATCH = 1 << 2
+
+# BCC = 64 bits after the ADDRESS event, at 1 bit/us on BLE 1M.
+BCMATCH_BITS = 64
 
 
 @dataclass(frozen=True)
 class PacketRecord:
     channel: int
-    timestamp: int          # microseconds since the sniffer started
+    timestamp: int          # microseconds since the sniffer started, at ADDRESS
     rssi: int               # dBm, negative
     crc_ok: bool
     pdu: bytes
+    end_ts: int = 0
+    bcmatch_ts: int = 0
+    clamped: bool = False
+    bcmatch: bool = False   # False means bcmatch_ts is stale, not zero
 
     @property
     def raw_len(self) -> int:
         return HEADER_LEN + PACKET_HEADER.size + len(self.pdu)
+
+    @property
+    def air_time(self) -> int:
+        """ADDRESS to END, in microseconds. Should be 40 + 8*payload_len."""
+        return self.end_ts - self.timestamp
+
+    @property
+    def decision_window(self) -> int | None:
+        """BCMATCH to END: how long the firmware would have to decide
+        whether to answer this packet. None when BCMATCH never fired."""
+        if not self.bcmatch:
+            return None
+        return self.end_ts - self.bcmatch_ts
+
+    @property
+    def bcmatch_offset(self) -> int | None:
+        """ADDRESS to BCMATCH. Fixed by construction at BCMATCH_BITS us, so
+        this exists to be checked against that constant, not to be read."""
+        if not self.bcmatch:
+            return None
+        return self.bcmatch_ts - self.timestamp
 
 
 @dataclass(frozen=True)
@@ -78,6 +111,20 @@ class StatsRecord:
     slow: int
     clamped: int
     built: int
+    bcmatch: int = 0
+    too_short: int = 0
+
+    @property
+    def isr_entries(self) -> int:
+        """ENDs the handler actually serviced. Not hw: the channel hop
+        discards ENDs the handler never sees."""
+        return self.built + self.slow
+
+    @property
+    def bit_counter_agrees(self) -> bool:
+        """The hardware bit counter and the software length read should
+        account for every serviced END between them, exactly."""
+        return self.bcmatch + self.too_short == self.isr_entries
 
     @property
     def accounted(self) -> int:
@@ -311,20 +358,27 @@ class RecordParser:
             if len(payload) < PACKET_HEADER.size:
                 self.stats.unknown += 1
                 return UnknownRecord(msg_type, payload)
-            channel, timestamp, rssi, crc_ok = PACKET_HEADER.unpack_from(payload)
+            (channel, addr_ts, rssi, flags, end_ts,
+             bcmatch_ts) = PACKET_HEADER.unpack_from(payload)
             self.stats.packets += 1
             return PacketRecord(
                 channel=channel,
-                timestamp=timestamp,
+                timestamp=addr_ts,
                 # The firmware stores RSSISAMPLE raw, which is a magnitude.
                 rssi=-rssi,
-                crc_ok=bool(crc_ok),
+                crc_ok=bool(flags & FLAG_CRC_OK),
                 pdu=payload[PACKET_HEADER.size :],
+                end_ts=end_ts,
+                bcmatch_ts=bcmatch_ts,
+                clamped=bool(flags & FLAG_CLAMPED),
+                bcmatch=bool(flags & FLAG_BCMATCH),
             )
         if msg_type == MSG_TYPE_STATS and len(payload) >= STATS_BODY.size:
-            hw, slow, clamped, built = STATS_BODY.unpack_from(payload)
+            (hw, slow, clamped, built,
+             bcmatch, too_short) = STATS_BODY.unpack_from(payload)
             self.stats.stats += 1
-            return StatsRecord(hw=hw, slow=slow, clamped=clamped, built=built)
+            return StatsRecord(hw=hw, slow=slow, clamped=clamped, built=built,
+                               bcmatch=bcmatch, too_short=too_short)
 
         # Unknown type: skipped by length, counted, never a desync. This is
         # what makes today's reader survive tomorrow's firmware.
