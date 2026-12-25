@@ -160,9 +160,13 @@ class StatusBar(Static):
             )
             drop_style = "bold red" if stats.dropped else "dim"
             text.append(f"  dropped {stats.dropped}", style=drop_style)
+            if stats.tx:
+                text.append(f"  tx {stats.tx}", style="cyan")
             if stats.unaccounted:
-                # Should be 0: the firmware snapshots all four counters inside
-                # one interrupt-masked window, so this is not a torn read.
+                # Near 0 in normal running. The counters are snapshotted inside
+                # one interrupt-masked window, so this is not a torn read; it
+                # is an END the PPI counted and the handler never serviced,
+                # which is what a channel hop at the wrong moment produces.
                 text.append(f" (unaccounted {stats.unaccounted})", style="bold red")
 
         text.append(f"   {devices} devices", style="magenta")
@@ -304,6 +308,9 @@ class NrfLogApp(App):
         text = self._stamp()
         text.append(f"── {message}", style=style)
         self.query_one(RichLog).write(text)
+        # Notices belong in the saved log too: a resync or a reconnect is
+        # exactly the thing you want to find when reading a capture back.
+        self._history.append(text.plain)
 
     def append_line(self, line: str, partial: bool = False) -> None:
         """Plain text from the device, e.g. the advertiser build's output."""
@@ -597,8 +604,13 @@ class NrfLogApp(App):
             st = self._last_stats
             ok = st.bit_counter_agrees
             t.append(
-                f"bcmatch {st.bcmatch} + too_short {st.too_short} "
-                f"{'==' if ok else '!='} built+slow {st.isr_entries}\n",
+                f"no-BCMATCH {st.short_pdus} (built+slow {st.isr_entries} "
+                f"- bcmatch {st.bcmatch}) "
+                f"{'within' if ok else 'OUTSIDE'} [-1, too_short {st.too_short}]"
+                f"  -- these are the L<=3 packets"
+                + ("  (-1: one packet was in flight at snapshot time)"
+                   if st.short_pdus == -1 else "")
+                + "\n",
                 style="green" if ok else "bold red",
             )
         log.write(t)

@@ -59,7 +59,7 @@ SYNC_LINKS = 2
 # BCMATCH is no longer timestamped: ADDRESS->BCMATCH was measured at a flat
 # 64 us across every payload length, so the field carried no information.
 PACKET_HEADER = struct.Struct("<BIBBI")
-STATS_BODY = struct.Struct("<IIIIII")    # hw, slow, clamped, built, bcmatch, too_short
+STATS_BODY = struct.Struct("<IIIIIII")   # hw, slow, clamped, built, bcmatch, too_short, tx
 
 FLAG_CRC_OK = 1 << 0
 FLAG_CLAMPED = 1 << 1
@@ -115,6 +115,7 @@ class StatsRecord:
     built: int
     bcmatch: int = 0
     too_short: int = 0
+    tx: int = 0
 
     @property
     def isr_entries(self) -> int:
@@ -123,17 +124,48 @@ class StatsRecord:
         return self.built + self.slow
 
     @property
+    def short_pdus(self) -> int:
+        """Receptions whose BCC never fired: payload length 3 or less.
+
+        BCMATCH counts bits on air and runs on through the CRC, so with
+        BCC=64 it fires whenever 40 + 8L > 64, i.e. for every L >= 4. The
+        ones that produce no BCMATCH at all are exactly L <= 3.
+        """
+        return self.isr_entries - self.bcmatch
+
+    @property
     def bit_counter_agrees(self) -> bool:
-        """The hardware bit counter and the software length read should
-        account for every serviced END between them, exactly."""
-        return self.bcmatch + self.too_short == self.isr_entries
+        """Bound the bit counter against the software length read.
+
+        There is no exact identity available from these counters.
+        too_short counts L < 6 (no complete AdvA); BCMATCH is absent only
+        for L <= 3. The two overlap at L = 4 and L = 5, so all we can say
+        is that the packets which produced no BCMATCH are a subset of the
+        ones the software called too short:
+
+            0 <= isr_entries - bcmatch <= too_short
+
+        The lower bound is -1, not 0. The two counters are incremented at
+        different points in one packet's life -- BCMATCH partway through,
+        built/slow at the END -- so a packet in flight when the firmware
+        snapshots its counters is already counted by one and not yet by
+        the other. Exactly one packet can be in that state at a time.
+
+        Below -1 means BCMATCH is genuinely running ahead of the ENDs,
+        which is what a stale event surviving a channel hop looks like.
+        """
+        return -1 <= self.short_pdus <= self.too_short
 
     @property
     def accounted(self) -> int:
         # clamped is NOT a term here. It tags a subset of built -- those
         # records were emitted, not discarded -- so adding it would
         # double-count every truncated packet.
-        return self.built + self.slow
+        #
+        # tx IS a term: hw counts every END through PPI, and the radio's
+        # own transmissions end too. Leaving it out would charge each
+        # SCAN_REQ to 'unaccounted'.
+        return self.built + self.slow + self.tx
 
     @property
     def unaccounted(self) -> int:
@@ -376,10 +408,10 @@ class RecordParser:
             )
         if msg_type == MSG_TYPE_STATS and len(payload) >= STATS_BODY.size:
             (hw, slow, clamped, built,
-             bcmatch, too_short) = STATS_BODY.unpack_from(payload)
+             bcmatch, too_short, tx) = STATS_BODY.unpack_from(payload)
             self.stats.stats += 1
             return StatsRecord(hw=hw, slow=slow, clamped=clamped, built=built,
-                               bcmatch=bcmatch, too_short=too_short)
+                               bcmatch=bcmatch, too_short=too_short, tx=tx)
 
         # Unknown type: skipped by length, counted, never a desync. This is
         # what makes today's reader survive tomorrow's firmware.
