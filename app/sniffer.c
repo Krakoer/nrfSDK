@@ -16,50 +16,109 @@
 static struct {
     unsigned long ts_timer, cnt_timer;
     uint8_t buf[2][64];
+    uint8_t tx_buf[64];
     ring_buff_t ring;
     volatile uint32_t slow_drops;
     volatile uint32_t clamped;
+    volatile uint32_t too_short;
     volatile uint32_t built;
+    volatile uint32_t bcmatch;
+    volatile uint32_t tx;
     volatile uint8_t channel;
+    volatile uint8_t arm_tick;
 } snif;
+
+typedef enum {
+    PHASE_SNIFFING,
+    PHASE_ARMED,
+    PHASE_TX,
+} phase_t;
+
+static phase_t phase;
 
 static int cur_buf = 0;
 
 void RADIO_IRQHandler(void){
     if(RADIO_EVENTS_ADDRESS){
         nrf_event_clear(&RADIO_EVENTS_ADDRESS);
-        radio_set_pckt_buf(snif.buf[cur_buf^1]);
+        if(phase == PHASE_SNIFFING){
+            radio_set_pckt_buf(snif.buf[cur_buf^1]);
+        }
+    }
+    if(RADIO_EVENTS_BCMATCH){
+        nrf_event_clear(&RADIO_EVENTS_BCMATCH);
+        if(phase == PHASE_SNIFFING){
+            snif.bcmatch++;
+            uint8_t *buf = snif.buf[cur_buf];
+            // Check if we must arm
+            if(snif.arm_tick && buf[1] >= 6){
+                snif.arm_tick = 0;
+                radio_disable_short(RADIO_END_START);
+                radio_disable_short(RADIO_DISABLED_RXEN);
+                radio_enable_short(RADIO_END_DISABLE);
+                radio_enable_short(RADIO_DISABLED_TXEN);
+                radio_set_pckt_buf(snif.tx_buf);
+                phase = PHASE_ARMED;
+            }
+        }
+    }
+    if(RADIO_EVENTS_TXREADY){
+        nrf_event_clear(&RADIO_EVENTS_TXREADY);
+        if(phase == PHASE_ARMED){
+            radio_disable_short(RADIO_DISABLED_TXEN);
+            radio_enable_short(RADIO_DISABLED_RXEN);
+            phase = PHASE_TX;
+        }
     }
     if(RADIO_EVENTS_END){
         nrf_event_clear(&RADIO_EVENTS_END);
-
-        uint8_t *buf = snif.buf[cur_buf];
-        cur_buf = cur_buf ? 0 : 1;
-
-        uint32_t ts = timer_read_cc(snif.ts_timer, 0);
-        int len = buf[1] + 2;
-        if(buf[1] > 38){
-            len = 40;
-            snif.clamped++;
-        }
-        if(ring_free(&snif.ring) >= sizeof(common_header_t) + sizeof(record_header_t) + len){
-            snif.built++;
-            common_header_t cm_header = {
-                .magic = REC_MAGIC_0 | (REC_MAGIC_1 << 8),
-                .len = sizeof(record_header_t) + len,
-                .type = MSG_TYPE_RECORD,
-            };
-            record_header_t header = {
-                .channel = snif.channel,
-                .crcok = RADIO_CRCSTATUS,
-                .rssi = RADIO_RSSISAMPLE,
-                .timestamp = ts,
-            };
-            ring_write(&snif.ring, (uint8_t *)&cm_header, sizeof(cm_header));
-            ring_write(&snif.ring, (uint8_t *)&header, sizeof(header));
-            ring_write(&snif.ring, buf, len);
-        } else{
-            snif.slow_drops++;
+        if(phase == PHASE_SNIFFING || phase == PHASE_ARMED){
+            uint8_t *buf = snif.buf[cur_buf];
+            cur_buf = cur_buf ? 0 : 1;
+    
+            uint8_t flags = 0;
+    
+            uint32_t addr_ts = timer_read_cc(snif.ts_timer, 0);
+            uint32_t end_ts = timer_read_cc(snif.ts_timer, 1);
+            int len = buf[1] + 2;
+            if(buf[1] < 6){
+                // No AdvA
+                snif.too_short++;
+            }
+            if(buf[1] > 38){
+                len = 40;
+                snif.clamped++;
+                flags |= 2;
+            }
+            if(RADIO_CRCSTATUS){
+                flags |= 1;
+            }
+            if(ring_free(&snif.ring) >= sizeof(common_header_t) + sizeof(record_header_t) + len){
+                snif.built++;
+                common_header_t cm_header = {
+                    .magic = REC_MAGIC_0 | (REC_MAGIC_1 << 8),
+                    .len = sizeof(record_header_t) + len,
+                    .type = MSG_TYPE_RECORD,
+                };
+                record_header_t header = {
+                    .channel = snif.channel,
+                    .flags = flags,
+                    .rssi = RADIO_RSSISAMPLE,
+                    .addr_ts = addr_ts,
+                    .end_ts = end_ts,
+                };
+                ring_write(&snif.ring, (uint8_t *)&cm_header, sizeof(cm_header));
+                ring_write(&snif.ring, (uint8_t *)&header, sizeof(header));
+                ring_write(&snif.ring, buf, len);
+            } else{
+                snif.slow_drops++;
+            }
+        } else if(phase == PHASE_TX){
+            radio_disable_short(RADIO_END_DISABLE);
+            radio_enable_short(RADIO_END_START);
+            radio_set_pckt_buf(snif.buf[cur_buf]);
+            snif.tx++;
+            phase = PHASE_SNIFFING;
         }
     }
 }
@@ -94,10 +153,13 @@ void sniffer_run(void){
     };
     snif.channel = 37;
     radio_configure(&radio_conf);
+    radio_set_bcc(64); // BCCSTART will be triggered at ADDRESS when receiving, so we need to wait for 64 bits for the AdvA field to arrive (2 bytes for header + 6 bytes of AdvA)
     
     radio_set_pckt_buf(snif.buf[0]);
     radio_enable_short(RADIO_ADDRESS_RSSISTART);
+    radio_enable_short(RADIO_ADDRESS_BCSTART);
     radio_enable_short(RADIO_END_START);
+    radio_enable_short(RADIO_READY_START);
 
     unsigned stats_timer = timer_alloc();
     timer_set_prescaler(stats_timer, 4);
@@ -132,6 +194,10 @@ void sniffer_run(void){
     ppi_set_channel_event_addr(timestamp_ppi, (void*)&RADIO_EVENTS_ADDRESS);
     ppi_set_channel_task_addr(timestamp_ppi, (void *)&TIMER_REG(timestamp_timer, TIMER_TASKS_CAPTURE_OFFSET(0)));
     ppi_enable_channel(timestamp_ppi);
+    unsigned timestamp_end_ppi = ppi_alloc_channel();
+    ppi_set_channel_event_addr(timestamp_end_ppi, (void*)&RADIO_EVENTS_END);
+    ppi_set_channel_task_addr(timestamp_end_ppi, (void *)&TIMER_REG(timestamp_timer, TIMER_TASKS_CAPTURE_OFFSET(1)));
+    ppi_enable_channel(timestamp_end_ppi);
 
     uint8_t ringbuffer[4096] = { 0 };
     ring_init(&snif.ring, ringbuffer, 4096);
@@ -143,6 +209,8 @@ void sniffer_run(void){
     
     radio_enable_irq(RADIO_END_INT);
     radio_enable_irq(RADIO_ADDRESS_INT);
+    radio_enable_irq(RADIO_BCMATCH_INT);
+    radio_enable_irq(RADIO_TXREADY_INT);
     NVIC_IPR_N(1) = 2 << 5; // 1 is radio
     NVIC_IPR_N(39) = 6 << 5; // 39 is USBD
 
@@ -164,33 +232,41 @@ void sniffer_run(void){
         }
         // Switch channel
         if(timer_check_event_cmp(hop_timer, 0)){
-            timer_clear_event_cmp(hop_timer, 0);
             NVIC_ICER0 = 1<<1; // mask RADIO int
-            snif.channel++;
-            if(snif.channel == 40){
-                snif.channel = 37;
+            if(phase != PHASE_SNIFFING){
+                NVIC_ISER0 = 1<<1;
+            } else{
+                timer_clear_event_cmp(hop_timer, 0);
+                snif.channel++;
+                if(snif.channel == 40){
+                    snif.channel = 37;
+                }
+                nrf_event_clear(&RADIO_EVENTS_DISABLE);
+                RADIO_TASKS_DISABLE = 1;
+                while(RADIO_EVENTS_DISABLE == 0) { }
+                nrf_event_clear(&RADIO_EVENTS_DISABLE);
+                nrf_event_clear(&RADIO_EVENTS_END);
+                nrf_event_clear(&RADIO_EVENTS_ADDRESS);
+                nrf_event_clear(&RADIO_EVENTS_RXREADY);
+                nrf_event_clear(&RADIO_EVENTS_TXREADY);
+                nrf_event_clear(&RADIO_EVENTS_BCMATCH);
+                NVIC_ICPR0 = 1<<1; // Clear pending interrupts
+                radio_set_frequency(ble_channel_to_freq(snif.channel));
+                radio_set_datawhiteiv(snif.channel);
+                cur_buf = 0;
+                radio_set_pckt_buf(snif.buf[0]);
+                NVIC_ISER0 = 1<<1;
+                radio_arm_rx();
+                while(RADIO_EVENTS_RXREADY == 0) {}
+                nrf_event_clear(&RADIO_EVENTS_RXREADY);
+                RADIO_TASKS_START = 1;
             }
-            RADIO_TASKS_DISABLE = 1;
-            while(RADIO_EVENTS_DISABLE == 0) { }
-            nrf_event_clear(&RADIO_EVENTS_DISABLE);
-            nrf_event_clear(&RADIO_EVENTS_END);
-            nrf_event_clear(&RADIO_EVENTS_ADDRESS);
-            nrf_event_clear(&RADIO_EVENTS_RXREADY);
-            NVIC_ICPR0 = 1<<1; // Clear pending interrupts
-            radio_set_frequency(ble_channel_to_freq(snif.channel));
-            radio_set_datawhiteiv(snif.channel);
-            cur_buf = 0;
-            radio_set_pckt_buf(snif.buf[0]);
-            NVIC_ISER0 = 1<<1;
-            radio_arm_rx();
-            while(RADIO_EVENTS_RXREADY == 0) {}
-            nrf_event_clear(&RADIO_EVENTS_RXREADY);
-            RADIO_TASKS_START = 1;
         }
         if(timer_check_event_cmp(stats_timer, 0)){
             timer_clear_event_cmp(stats_timer, 0);
             // Gate the RADIO interrupts between the write
             NVIC_ICER0 = 1<<1;
+            snif.arm_tick = 1; // Use timer for sending SCAN_REQ as well
             // Send stats to USB ring
             timer_capture(snif.cnt_timer, 0);
             hw = timer_read_cc(snif.cnt_timer, 0);
@@ -204,6 +280,9 @@ void sniffer_run(void){
                 .hw = hw,
                 .clamped = snif.clamped,
                 .slow = snif.slow_drops,
+                .bcmatch = snif.bcmatch,
+                .too_short = snif.too_short,
+                .tx = snif.tx,
             };
 
             if(ring_free(&snif.ring) >= sizeof(common_header_t) + sizeof(stats_msg_t)){
